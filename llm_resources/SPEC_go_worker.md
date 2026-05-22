@@ -10,7 +10,7 @@ A background worker that consumes page performance events from a queue and compu
 
 ## Purpose
 
-Consume events from the queue and maintain rolling aggregates per `(site_id, page_url)`.
+Consume events from the queue, maintain rolling aggregates per `(site_id, page_url)`, and serve those aggregates via HTTP for the dashboard to display.
 
 ## Queue Consumer
 
@@ -42,6 +42,46 @@ Persist the aggregates to a store of your choice. Acceptable options:
 
 > The choice must be documented in `docs/design.md` with trade-offs explained.
 
+## Aggregates API
+
+The worker exposes an HTTP endpoint so the dashboard (via Caddy proxy) can read aggregate data.
+
+### `GET /aggregates`
+
+Returns all aggregate rows, optionally filtered by site.
+
+**Query parameters:**
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `site_id` | No | Filter results to a single site |
+
+**Response shape (200 OK):**
+
+```json
+{
+  "aggregates": [
+    {
+      "site_id": "site-001",
+      "page_url": "https://example.com/page1",
+      "event_count": 142,
+      "p75_lcp_ms": 287.5,
+      "last_seen": "2025-06-15T12:32:00Z"
+    }
+  ]
+}
+```
+
+**Empty result (200 OK):**
+
+```json
+{
+  "aggregates": []
+}
+```
+
+The endpoint runs on the same port as the health check (`HEALTH_PORT`, default `8080`). Responsiveness of this endpoint is a health signal — if DuckDB is unreachable, `/healthz` returns 503.
+
 ## Constraints
 
 - Must run on a laptop (no cloud-only dependencies).
@@ -52,7 +92,7 @@ Persist the aggregates to a store of your choice. Acceptable options:
 
 ## Non-goals (scope boundaries)
 
-- No HTTP API — this is a background worker, not an HTTP service. (A health endpoint for platform integration is acceptable.)
 - No event ingestion from external sources — events come only from the queue.
 - No frontend or dashboard — that is the frontend service's responsibility.
 - No SDK configuration management — that is the Python API's responsibility.
+- No write API — the `/aggregates` endpoint is read-only; writes happen exclusively through the queue consumer.
