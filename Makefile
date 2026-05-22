@@ -1,4 +1,6 @@
-.PHONY: deps cluster up down status logs clean
+.PHONY: deps cluster storage up down status logs clean
+
+STORAGE_DIR := $(HOME)/.local/share/k3d-storage/platform
 
 deps:
 	@./scripts/install-deps.sh
@@ -6,7 +8,11 @@ deps:
 cluster:
 	@./scripts/start-cluster.sh
 
-up: cluster
+storage:
+	@mkdir -p $(STORAGE_DIR)/{postgres,worker,redpanda}
+	kubectl apply -f k8s/persistent-storage/
+
+up: cluster storage
 	@$(MAKE) -s -C services/postgres up
 	@$(MAKE) -s -C services/redpanda_broker up
 	@$(MAKE) -s -C services/api up
@@ -19,6 +25,7 @@ down:
 	@$(MAKE) -s -C services/api down
 	@$(MAKE) -s -C services/redpanda_broker down
 	@$(MAKE) -s -C services/postgres down
+	kubectl delete -f k8s/persistent-storage/ --ignore-not-found=true
 
 status:
 	@echo "=== PostgreSQL ==="
@@ -41,6 +48,7 @@ logs:
 	@$(MAKE) -s -C services/api logs
 
 clean: down
+	@rm -rf $(STORAGE_DIR)
 	@$(MAKE) -s -C services/api clean
 	@$(MAKE) -s -C services/go_worker clean
 	@$(MAKE) -s -C services/caddy clean

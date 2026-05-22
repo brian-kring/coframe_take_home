@@ -6,6 +6,7 @@ set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-platform}"
 KUBECONFIG_PATH="${KUBECONFIG:-$HOME/.kube/config}"
+STORAGE_DIR="${STORAGE_DIR:-$HOME/.local/share/k3d-storage/platform}"
 
 info() {
     echo "[start-cluster] $*"
@@ -81,11 +82,14 @@ start_k3d() {
         fi
     else
         info "Creating k3d cluster '$CLUSTER_NAME'..."
+        mkdir -p "$STORAGE_DIR"/{postgres,worker,redpanda}
         k3d cluster create "$CLUSTER_NAME" \
             --agents 1 \
             --no-lb \
             --port "8080:30080@server:0" \
-            --k3s-arg '--disable=traefik@server:0'
+            --k3s-arg '--disable=traefik@server:0' \
+            --volume "$STORAGE_DIR:/var/storage@server:0" \
+            --volume "$STORAGE_DIR:/var/storage@agent:0"
     fi
 
     # k3d automatically updates kubeconfig; just ensure it's used

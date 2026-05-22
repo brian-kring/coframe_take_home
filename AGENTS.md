@@ -14,7 +14,7 @@ Go worker → Redpanda (event consumption)
 Go worker → DuckDB (rolling aggregates)
 ```
 
-- **Cluster**: k3d, name `platform`, 1 agent, no LB, no Traefik.
+- **Cluster**: k3d, name `platform`, 1 agent, no LB, no Traefik. Host path `~/.local/share/k3d-storage/platform/` is mounted at `/var/storage` for persistent volumes.
 - **Namespace**: `default` for everything.
 - **Local images** (must be built + imported into k3d before deploy):
   - `coframe-api:latest` (api)
@@ -30,11 +30,12 @@ Go worker → DuckDB (rolling aggregates)
 |---|---|
 | `make deps` | Install uv, Go 1.24.3, and k3d (idempotent) |
 | `make cluster` | Start k3d cluster `platform` (idempotent) |
-| `make up` | Full deploy: cluster → postgres → redpanda → api → go_worker → caddy |
-| `make down` | Remove all services (reverse order) |
+| `make storage` | Create host dirs and apply PV/PVC manifests |
+| `make up` | Full deploy: cluster → storage → postgres → redpanda → api → go_worker → caddy |
+| `make down` | Remove all services + PV/PVC resources (reverse order) |
 | `make status` | Pod status for every service |
 | `make logs` | Tail API logs |
-| `make clean` | `down` + delete local images |
+| `make clean` | `down` + delete host storage + delete local images |
 
 Per-service: `make -C services/<name> up` is the usual unit of work. For local-image services this is `build → import → deploy`; for external-image services it is just `deploy`.
 
@@ -87,16 +88,17 @@ Both work when Redpanda is healthy, but the addresses are not interchangeable.
 
 ### 6. Deployment order matters
 The root Makefile deploys in this order for a reason:
-1. `postgres` — API needs it for config lookups.
-2. `redpanda_broker` — API needs it to publish events.
-3. `api`
-4. `go_worker`
-5. `caddy` — proxies to API, so API should be ready first.
+1. `storage` — PV/PVC resources must exist before services that claim them.
+2. `postgres` — API needs it for config lookups.
+3. `redpanda_broker` — API needs it to publish events.
+4. `api`
+5. `go_worker`
+6. `caddy` — proxies to API, so API should be ready first.
 
-### 7. Data is ephemeral
-- Postgres uses `emptyDir` for its data volume.
-- Go worker uses `emptyDir` for `/data/aggregates.db` (DuckDB).
-- `make down` wipes everything. This is intentional for a local demo platform.
+### 7. Data persists on the host filesystem
+- Postgres data, Go worker DuckDB data, and Redpanda data are persisted via host-mounted PersistentVolumes to `~/.local/share/k3d-storage/platform/`.
+- Data survives pod restarts and cluster recreation (`make down && make up`).
+- `make clean` removes the host storage directory for a full reset.
 
 ### 8. Frontend is a placeholder
 `services/caddy/static/index.html` is a stub. Caddy proxies `/events`, `/config`, `/health`, and `/metrics` to the API; everything else serves static files. The dashboard is not yet wired to display aggregates from the Go worker.
@@ -110,7 +112,8 @@ The worker persists aggregates to an embedded DuckDB file (`/data/aggregates.db`
 |---|---|
 | `Makefile` | Root orchestration; deploy order is the contract |
 | `scripts/install-deps.sh` | One-shot dev env setup (uv, Go, k3d) |
-| `scripts/start-cluster.sh` | Idempotent k3d cluster creation |
+| `scripts/start-cluster.sh` | Idempotent k3d cluster creation with volume mounts |
+| `k8s/persistent-storage/` | PV/PVC manifests for host-mounted persistent storage |
 | `services/*/Makefile` | Per-service build/deploy recipes |
 | `services/*/k8s/*.yaml` | K8s manifests; env vars and ports live here |
 | `services/api/tests/conftest.py` | Integration test harness with port-forward logic |
