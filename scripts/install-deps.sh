@@ -166,6 +166,27 @@ install_k3s_linux() {
     sudo chown "$(id -u):$(id -g)" ~/.kube/config
     chmod 600 ~/.kube/config
 
+    # Ensure KUBECONFIG is set in the user's shell rc
+    local shell_rc
+    case "$SHELL" in
+        */zsh)
+            shell_rc="$HOME/.zshrc"
+            ;;
+        */bash)
+            shell_rc="$HOME/.bashrc"
+            ;;
+        *)
+            shell_rc="$HOME/.profile"
+            ;;
+    esac
+
+    if ! grep -q 'KUBECONFIG=~/.kube/config' "$shell_rc" 2>/dev/null; then
+        info "Adding KUBECONFIG to ${shell_rc}"
+        echo 'export KUBECONFIG=~/.kube/config' >> "$shell_rc"
+    fi
+
+    export KUBECONFIG=~/.kube/config
+
     info "k3s installed."
 }
 
