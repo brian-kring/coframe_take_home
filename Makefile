@@ -54,7 +54,7 @@ logs:
 	@$(MAKE) -s -C services/api logs
 
 clean: down
-	@rm -rf $(STORAGE_DIR)
+	@docker run --rm --privileged -v $(STORAGE_DIR):/data alpine sh -c 'rm -rf /data/*'
 	@$(MAKE) -s -C services/api clean
 	@$(MAKE) -s -C services/go_worker clean
 	@$(MAKE) -s -C services/caddy clean
