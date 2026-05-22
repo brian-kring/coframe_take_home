@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: go-worker
+  namespace: default
+  labels:
+    app: go-worker
+spec:
+  type: ClusterIP
+  selector:
+    app: go-worker
+  ports:
+    - name: health
+      port: 8080
+      targetPort: 8080
+    - name: metrics
+      port: 2112
+      targetPort: 2112

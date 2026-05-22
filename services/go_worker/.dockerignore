@@ -1,0 +1,6 @@
+.git
+Containerfile
+Dockerfile.test
+Makefile
+k8s/
+*.md
