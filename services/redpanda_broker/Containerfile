@@ -1,1 +1,1 @@
-FROM docker.redpanda.com/redpandadata/redpanda:latest
+FROM docker.io/redpandadata/redpanda:latest
