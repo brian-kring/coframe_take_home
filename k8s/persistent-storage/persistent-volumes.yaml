@@ -39,3 +39,17 @@ spec:
   persistentVolumeReclaimPolicy: Retain
   hostPath:
     path: /var/storage/redpanda
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: victoriametrics-data-pv
+spec:
+  storageClassName: manual
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /var/storage/victoriametrics

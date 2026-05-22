@@ -3,11 +3,63 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard</title>
+    <title>Performance Dashboard</title>
+    <link rel="stylesheet" href="/app.css">
     <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
-    <h1>Performance Dashboard</h1>
-    <p>Placeholder — replace with real dashboard markup.</p>
+    <header>
+        <h1>Performance Dashboard</h1>
+        <div class="site-selector">
+            <label for="site-selector">Site:</label>
+            <select id="site-selector">
+                <option value="site-001" selected>site-001</option>
+                <option value="site-002">site-002</option>
+                <option value="site-003">site-003</option>
+            </select>
+        </div>
+    </header>
+
+    <main>
+        <!-- HTMX fetchers (invisible) -->
+        <div id="aggregates-fetcher"
+             hx-get="/aggregates?site_id=site-001"
+             hx-trigger="load, every 10s, fetch"
+             hx-swap="none"
+             hx-on:htmx:after-request="renderCharts(event)">
+        </div>
+
+        <div id="experiments-fetcher"
+             hx-get="/config/site-001"
+             hx-trigger="load, every 10s, fetch"
+             hx-swap="none"
+             hx-on:htmx:after-request="renderExperiments(event)">
+        </div>
+
+        <section class="widget">
+            <h2>Top Pages by Event Volume <span class="window-label">(5 min window)</span></h2>
+            <div class="chart-container">
+                <canvas id="eventVolumeChart"></canvas>
+            </div>
+        </section>
+
+        <section class="widget">
+            <h2>p75 LCP Trend <span class="window-label">(5 min window)</span></h2>
+            <div class="chart-container">
+                <canvas id="lcpTrendChart"></canvas>
+            </div>
+        </section>
+
+        <section class="widget">
+            <h2>Active Experiments</h2>
+            <ul id="experiments-list" class="experiments-list">
+                <li class="empty">Loading experiments…</li>
+            </ul>
+            <div id="experiments-meta" class="experiments-meta"></div>
+        </section>
+    </main>
+
+    <script src="/app.js"></script>
 </body>
 </html>

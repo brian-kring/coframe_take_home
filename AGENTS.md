@@ -76,17 +76,10 @@ Redpanda creates a `NodePort` service (`redpanda-external`) using ports `30081`,
 ### 3. Local images must be imported into k3d
 All three app services set `imagePullPolicy: Never`. If you see `ImagePullBackOff`, you forgot `k3d image import <image>:latest -c platform` (or ran `make import`).
 
-### 4. Topic name mismatch between API and Go worker
-- API publishes to topic **`events`** (`KAFKA_TOPIC=events`).
-- Go worker consumes topic **`page-events`** (`REDPANDA_TOPIC=page-events`).
-These do not match; the pipeline is broken end-to-end until one is changed.
+### 4. Aggregates use a 5-minute rolling window
+The Go worker computes aggregates (event count, p75 LCP, last-seen) over a **5-minute window** relative to each event's timestamp and relative to `time.Now()` when queried via `GET /aggregates`. Events older than 5 minutes are excluded from aggregate calculations. The `window_start` field in the response indicates the start of the window.
 
-### 5. Redpanda bootstrap addresses differ
-- API connects to `redpanda:9093` (ClusterIP, internal TLS-off port).
-- Go worker connects to `redpanda-0.redpanda.default.svc.cluster.local:9092` (direct pod, PLAINTEXT port).
-Both work when Redpanda is healthy, but the addresses are not interchangeable.
-
-### 6. Deployment order matters
+### 5. Deployment order matters
 The root Makefile deploys in this order for a reason:
 1. `storage` — PV/PVC resources must exist before services that claim them.
 2. `postgres` — API needs it for config lookups.
@@ -100,11 +93,11 @@ The root Makefile deploys in this order for a reason:
 - Data survives pod restarts and cluster recreation (`make down && make up`).
 - `make clean` removes the host storage directory for a full reset.
 
-### 8. Frontend is a placeholder
-`services/caddy/static/index.html` is a stub. Caddy proxies `/events`, `/config`, `/health`, and `/metrics` to the API; everything else serves static files. The dashboard is not yet wired to display aggregates from the Go worker.
+### 8. Frontend displays aggregates
+Caddy proxies `/events`, `/config`, `/health`, `/metrics`, and `/aggregates` to the API/worker; everything else serves static files. The dashboard renders event volume and p75 LCP charts from the Go worker's `/aggregates` endpoint.
 
 ### 9. Go worker uses DuckDB, not Postgres
-The worker persists aggregates to an embedded DuckDB file (`/data/aggregates.db`), not the shared Postgres instance. There is currently no exposed endpoint to query those aggregates.
+The worker persists aggregates to an embedded DuckDB file (`/data/aggregates.db`), not the shared Postgres instance. The `/aggregates` endpoint queries the `events` table directly with a 5-minute window to compute live aggregates.
 
 ## Files that matter
 

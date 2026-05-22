@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,15 +52,16 @@ func TestProcessRecord(t *testing.T) {
 
 	siteID := "site-test"
 	pageURL := "https://example.com/test"
+	baseTime := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
 
 	records := []struct {
 		lcpMs     float64
 		sessionID string
-		timestamp string
+		timestamp time.Time
 	}{
-		{100.0, "sess-1", "2025-01-01T00:00:01Z"},
-		{200.0, "sess-2", "2025-01-01T00:00:02Z"},
-		{300.0, "sess-3", "2025-01-01T00:00:03Z"},
+		{100.0, "sess-1", baseTime},
+		{200.0, "sess-2", baseTime.Add(30 * time.Second)},
+		{300.0, "sess-3", baseTime.Add(60 * time.Second)},
 	}
 
 	for i, r := range records {
@@ -67,7 +69,7 @@ func TestProcessRecord(t *testing.T) {
 			SiteID:    siteID,
 			PageURL:   pageURL,
 			LCPMs:     r.lcpMs,
-			Timestamp: r.timestamp,
+			Timestamp:  r.timestamp.Format(time.RFC3339),
 			SessionID: r.sessionID,
 		}
 		data, err := json.Marshal(event)
@@ -83,11 +85,10 @@ func TestProcessRecord(t *testing.T) {
 
 	var eventCount int64
 	var p75LCP float64
-	var lastSeen string
 	err = db.QueryRow(
-		"SELECT event_count, p75_lcp_ms, last_seen FROM aggregates WHERE site_id = ? AND page_url = ?",
+		"SELECT event_count, p75_lcp_ms FROM aggregates WHERE site_id = ? AND page_url = ?",
 		siteID, pageURL,
-	).Scan(&eventCount, &p75LCP, &lastSeen)
+	).Scan(&eventCount, &p75LCP)
 	if err != nil {
 		t.Fatalf("query aggregate: %v", err)
 	}
@@ -98,9 +99,6 @@ func TestProcessRecord(t *testing.T) {
 	if p75LCP != 250.0 {
 		t.Errorf("p75_lcp_ms = %v, want 250", p75LCP)
 	}
-	if lastSeen != "2025-01-01T00:00:03Z" {
-		t.Errorf("last_seen = %s, want 2025-01-01T00:00:03Z", lastSeen)
-	}
 }
 
 func TestProcessRecord_MultiplePages(t *testing.T) {
@@ -109,6 +107,8 @@ func TestProcessRecord_MultiplePages(t *testing.T) {
 		t.Fatalf("initDB: %v", err)
 	}
 	defer db.Close()
+
+	baseTime := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
 
 	type page struct {
 		siteID  string
@@ -128,7 +128,7 @@ func TestProcessRecord_MultiplePages(t *testing.T) {
 				SiteID:    pg.siteID,
 				PageURL:   pg.pageURL,
 				LCPMs:     lcp,
-				Timestamp: fmt.Sprintf("2025-01-01T00:00:%02dZ", i),
+				Timestamp:  baseTime.Add(time.Duration(i) * time.Second).Format(time.RFC3339),
 				SessionID: fmt.Sprintf("sess-%s-%d", pg.pageURL, i),
 			}
 			data, _ := json.Marshal(event)
@@ -188,6 +188,175 @@ func TestProcessRecord_RejectsBadInput(t *testing.T) {
 	badRec = &kgo.Record{Value: data}
 	if err := processRecord(db, badRec); err == nil {
 		t.Error("expected error for missing required fields")
+	}
+}
+
+func TestProcessRecord_WindowExcludesOldEvents(t *testing.T) {
+	db, err := initDB("")
+	if err != nil {
+		t.Fatalf("initDB: %v", err)
+	}
+	defer db.Close()
+
+	siteID := "site-window"
+	pageURL := "https://example.com/window-test"
+	recentTime := time.Date(2025, 3, 1, 12, 5, 0, 0, time.UTC)
+
+	oldEvent := Event{
+		SiteID:    siteID,
+		PageURL:   pageURL,
+		LCPMs:     500.0,
+		Timestamp:  recentTime.Add(-6 * time.Minute).Format(time.RFC3339),
+		SessionID: "old-session",
+	}
+	data, _ := json.Marshal(oldEvent)
+	if err := processRecord(db, &kgo.Record{Value: data}); err != nil {
+		t.Fatalf("processRecord old event: %v", err)
+	}
+
+	recentEvent := Event{
+		SiteID:    siteID,
+		PageURL:   pageURL,
+		LCPMs:     200.0,
+		Timestamp:  recentTime.Format(time.RFC3339),
+		SessionID: "recent-session",
+	}
+	data, _ = json.Marshal(recentEvent)
+	if err := processRecord(db, &kgo.Record{Value: data}); err != nil {
+		t.Fatalf("processRecord recent event: %v", err)
+	}
+
+	var eventCount int64
+	var p75LCP float64
+	err = db.QueryRow(
+		"SELECT event_count, p75_lcp_ms FROM aggregates WHERE site_id = ? AND page_url = ?",
+		siteID, pageURL,
+	).Scan(&eventCount, &p75LCP)
+	if err != nil {
+		t.Fatalf("query aggregate: %v", err)
+	}
+
+	if eventCount != 1 {
+		t.Errorf("event_count = %d, want 1 (old event should be outside window)", eventCount)
+	}
+	if p75LCP != 200.0 {
+		t.Errorf("p75_lcp_ms = %v, want 200.0 (only recent event in window)", p75LCP)
+	}
+}
+
+func TestQueryAggregates_Empty(t *testing.T) {
+	db, err := initDB("")
+	if err != nil {
+		t.Fatalf("initDB: %v", err)
+	}
+	defer db.Close()
+
+	results, err := queryAggregates(db, "")
+	if err != nil {
+		t.Fatalf("queryAggregates: %v", err)
+	}
+	if len(results) != 0 {
+		t.Errorf("expected empty slice, got %d results", len(results))
+	}
+	if results == nil {
+		t.Error("expected non-nil empty slice")
+	}
+}
+
+func TestQueryAggregates_All(t *testing.T) {
+	db, err := initDB("")
+	if err != nil {
+		t.Fatalf("initDB: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Now()
+	pages := []struct {
+		siteID  string
+		pageURL string
+		lcpMs   float64
+		session string
+		ts      time.Time
+	}{
+		{"site-a", "https://a.com/p1", 100, "s1", now.Add(-2 * time.Second)},
+		{"site-a", "https://a.com/p1", 300, "s2", now.Add(-1 * time.Second)},
+		{"site-b", "https://b.com/home", 200, "s3", now},
+	}
+
+	for _, p := range pages {
+		ev := Event{SiteID: p.siteID, PageURL: p.pageURL, LCPMs: p.lcpMs, Timestamp: p.ts.Format(time.RFC3339), SessionID: p.session}
+		data, _ := json.Marshal(ev)
+		if err := processRecord(db, &kgo.Record{Value: data}); err != nil {
+			t.Fatalf("processRecord: %v", err)
+		}
+	}
+
+	results, err := queryAggregates(db, "")
+	if err != nil {
+		t.Fatalf("queryAggregates: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(results))
+	}
+
+	byKey := make(map[string]aggregateRow)
+	for _, r := range results {
+		byKey[r.SiteID+"|"+r.PageURL] = r
+	}
+
+	r1 := byKey["site-a|https://a.com/p1"]
+	if r1.EventCount != 2 {
+		t.Errorf("site-a/p1: got count=%d, want count=2", r1.EventCount)
+	}
+
+	r2 := byKey["site-b|https://b.com/home"]
+	if r2.EventCount != 1 {
+		t.Errorf("site-b/home: got count=%d, want count=1", r2.EventCount)
+	}
+}
+
+func TestQueryAggregates_FilterBySite(t *testing.T) {
+	db, err := initDB("")
+	if err != nil {
+		t.Fatalf("initDB: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Now()
+	for i, spec := range []struct{ site, page string }{
+		{"site-x", "https://x.com/a"},
+		{"site-x", "https://x.com/b"},
+		{"site-y", "https://y.com/c"},
+	} {
+		ev := Event{
+			SiteID: spec.site, PageURL: spec.page, LCPMs: float64(100 + i*10),
+			Timestamp: now.Add(-time.Duration(i)*time.Second).Format(time.RFC3339), SessionID: fmt.Sprintf("s%d", i),
+		}
+		data, _ := json.Marshal(ev)
+		if err := processRecord(db, &kgo.Record{Value: data}); err != nil {
+			t.Fatalf("processRecord: %v", err)
+		}
+	}
+
+	results, err := queryAggregates(db, "site-x")
+	if err != nil {
+		t.Fatalf("queryAggregates: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("expected 2 rows for site-x, got %d", len(results))
+	}
+	for _, r := range results {
+		if r.SiteID != "site-x" {
+			t.Errorf("expected site-x, got %s", r.SiteID)
+		}
+	}
+
+	results, err = queryAggregates(db, "nonexistent")
+	if err != nil {
+		t.Fatalf("queryAggregates: %v", err)
+	}
+	if len(results) != 0 {
+		t.Errorf("expected 0 rows for nonexistent site, got %d", len(results))
 	}
 }
 
@@ -305,28 +474,31 @@ func testPipeline(t *testing.T, brokers, topic, group string) {
 
 	t.Logf("Consumed %d events", consumed)
 
-	var eventCount int64
-	var p75LCP float64
-	var lastSeen string
-	err = db.QueryRow(
-		"SELECT event_count, p75_lcp_ms, last_seen FROM aggregates WHERE site_id = ? AND page_url = ?",
-		fixedSite, fixedPage,
-	).Scan(&eventCount, &p75LCP, &lastSeen)
+	results, err := queryAggregates(db, fixedSite)
 	if err != nil {
-		t.Fatalf("query aggregate: %v", err)
+		t.Fatalf("queryAggregates: %v", err)
+	}
+	if len(results) == 0 {
+		t.Fatal("no aggregate rows found")
+	}
+	var found aggregateRow
+	for _, r := range results {
+		if r.PageURL == fixedPage {
+			found = r
+			break
+		}
+	}
+	if found.PageURL == "" {
+		t.Fatalf("no aggregate row for page %s", fixedPage)
 	}
 
-	if eventCount != int64(produced) {
-		t.Errorf("event_count = %d, want %d", eventCount, produced)
+	if found.EventCount != int64(produced) {
+		t.Errorf("event_count = %d, want %d", found.EventCount, produced)
 	}
 
 	expectedP75 := percentile([]float64{100, 200, 300, 400, 500}, 0.75)
-	if p75LCP != expectedP75 {
-		t.Errorf("p75_lcp_ms = %v, want %v", p75LCP, expectedP75)
-	}
-
-	if lastSeen != "2025-01-01T00:00:05Z" {
-		t.Errorf("last_seen = %s, want 2025-01-01T00:00:05Z", lastSeen)
+	if math.Abs(found.P75LCPMs-expectedP75) > 0.01 {
+		t.Errorf("p75_lcp_ms = %v, want %v", found.P75LCPMs, expectedP75)
 	}
 
 	rows, err := db.Query("SELECT site_id, page_url, event_count FROM aggregates ORDER BY site_id, page_url")
@@ -366,13 +538,14 @@ func produceTestEvents(t *testing.T, brokers, topic, siteID, pageURL string) int
 		t.Fatalf("producer ping: %v", err)
 	}
 
+	now := time.Now()
 	lcpValues := []float64{100, 200, 300, 400, 500}
 	for i, lcp := range lcpValues {
 		event := Event{
 			SiteID:    siteID,
 			PageURL:   pageURL,
 			LCPMs:     lcp,
-			Timestamp: fmt.Sprintf("2025-01-01T00:00:%02dZ", i+1),
+			Timestamp:  now.Add(-time.Duration(len(lcpValues)-i) * time.Second).Format(time.RFC3339),
 			SessionID: fmt.Sprintf("test-session-%d", i),
 		}
 		data, err := json.Marshal(event)

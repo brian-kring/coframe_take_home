@@ -9,7 +9,8 @@ cluster:
 	@./scripts/start-cluster.sh
 
 storage:
-	@mkdir -p $(STORAGE_DIR)/{postgres,worker,redpanda}
+	@mkdir -p $(STORAGE_DIR)/{postgres,worker,redpanda,victoriametrics}
+	@chmod -R 777 $(STORAGE_DIR)/redpanda
 	kubectl apply -f k8s/persistent-storage/
 
 up: cluster storage
@@ -17,10 +18,12 @@ up: cluster storage
 	@$(MAKE) -s -C services/redpanda_broker up
 	@$(MAKE) -s -C services/api up
 	@$(MAKE) -s -C services/go_worker up
+	@$(MAKE) -s -C services/victoriametrics up
 	@$(MAKE) -s -C services/caddy up
 
 down:
 	@$(MAKE) -s -C services/caddy down
+	@$(MAKE) -s -C services/victoriametrics down
 	@$(MAKE) -s -C services/go_worker down
 	@$(MAKE) -s -C services/api down
 	@$(MAKE) -s -C services/redpanda_broker down
@@ -39,6 +42,9 @@ status:
 	@echo ""
 	@echo "=== Go Worker ==="
 	@$(MAKE) -s -C services/go_worker status
+	@echo ""
+	@echo "=== VictoriaMetrics ==="
+	@$(MAKE) -s -C services/victoriametrics status
 	@echo ""
 	@echo "=== Caddy ==="
 	@$(MAKE) -s -C services/caddy status

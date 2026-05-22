@@ -11,6 +11,9 @@
     handle /metrics* {
         reverse_proxy api:8000
     }
+    handle /aggregates* {
+        reverse_proxy go-worker:8080
+    }
 
     handle {
         root * /usr/share/caddy

@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoriametrics
+  namespace: default
+  labels:
+    app: victoriametrics
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victoriametrics
+  template:
+    metadata:
+      labels:
+        app: victoriametrics
+    spec:
+      serviceAccountName: victoriametrics
+      containers:
+        - name: victoriametrics
+          image: victoriametrics/victoria-metrics:v1.102.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - -storageDataPath=/data
+            - -promscrape.config=/etc/victoriametrics/scrape.yaml
+            - -httpListenAddr=:8428
+          ports:
+            - containerPort: 8428
+              name: http
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8428
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8428
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: scrape-config
+              mountPath: /etc/victoriametrics
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: victoriametrics-data-pvc
+        - name: scrape-config
+          configMap:
+            name: victoriametrics-scrape

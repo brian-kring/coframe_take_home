@@ -16,6 +16,7 @@ POSTGRES_PORT = 5432
 API_PORT = 8000
 LOCAL_API_PORT = 18000
 LOCAL_POSTGRES_PORT = 15432
+LOCAL_GO_WORKER_PORT = 18080
 
 
 class PortForward:
@@ -72,6 +73,9 @@ class PortForward:
 
 _api_pf = PortForward("api", LOCAL_API_PORT, API_PORT)
 _postgres_pf = PortForward("postgres", LOCAL_POSTGRES_PORT, POSTGRES_PORT)
+_go_worker_pf = PortForward("go-worker", LOCAL_GO_WORKER_PORT, 8080)
+_go_worker_metrics_pf = PortForward("go-worker", 12112, 2112)
+_caddy_pf = PortForward("caddy", 13080, 80)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -91,7 +95,13 @@ def _start_port_forwards() -> Iterator[None]:
         )
     _api_pf.start()
     _postgres_pf.start()
+    _go_worker_pf.start()
+    _go_worker_metrics_pf.start()
+    _caddy_pf.start()
     yield
+    _caddy_pf.stop()
+    _go_worker_metrics_pf.stop()
+    _go_worker_pf.stop()
     _postgres_pf.stop()
     _api_pf.stop()
 
@@ -127,6 +137,55 @@ def postgres_conn() -> Iterator[psycopg2.extensions.connection]:
 @pytest.fixture(scope="session")
 def unique_session_id() -> str:
     return uuid.uuid4().hex
+
+
+@pytest.fixture(scope="session")
+def worker_client() -> httpx.Client:
+    """Client for the Go worker's health/aggregates endpoints."""
+    base = f"http://localhost:{LOCAL_GO_WORKER_PORT}"
+    _wait_for_http(f"{base}/healthz", timeout=30.0)
+    return httpx.Client(base_url=base, timeout=15.0)
+
+
+@pytest.fixture(scope="session")
+def caddy_url() -> str:
+    """Caddy NodePort URL for full-stack proxy tests."""
+    return "http://localhost:30080"
+
+
+@pytest.fixture(scope="session")
+def worker_metrics_client() -> httpx.Client:
+    """Client for the Go worker's Prometheus metrics endpoint."""
+    base = "http://localhost:12112"
+    _wait_for_http(f"{base}/metrics", timeout=30.0)
+    return httpx.Client(base_url=base, timeout=10.0)
+
+
+@pytest.fixture(scope="session")
+def caddy_client() -> httpx.Client:
+    """Client for Caddy via port-forward (fallback when NodePort is unavailable)."""
+    base = "http://localhost:13080"
+    _wait_for_http(f"{base}/health", timeout=30.0)
+    return httpx.Client(base_url=base, timeout=15.0)
+
+
+def _poll_for_aggregate(
+    worker_client: httpx.Client,
+    site_id: str,
+    page_url: str,
+    timeout: float = 20.0,
+    poll_interval: float = 1.0,
+) -> dict | None:
+    """Poll /aggregates until a matching row appears or timeout."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        resp = worker_client.get(f"/aggregates?site_id={site_id}")
+        if resp.status_code == 200:
+            for agg in resp.json().get("aggregates", []):
+                if agg.get("page_url") == page_url:
+                    return agg
+        time.sleep(poll_interval)
+    return None
 
 
 def _wait_for_http(url: str, timeout: float = 30.0) -> None:

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -96,6 +97,23 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))
 	})
+	healthMux.HandleFunc("/aggregates", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		siteID := r.URL.Query().Get("site_id")
+		aggregates, err := queryAggregates(db, siteID)
+		if err != nil {
+			log.Printf("Error querying aggregates: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{"aggregates": aggregates}); err != nil {
+			log.Printf("Error encoding aggregates: %v", err)
+		}
+	})
 
 	healthServer := &http.Server{
 		Addr:    ":" + healthPort,
@@ -149,34 +167,61 @@ func main() {
 }
 
 func initDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("duckdb", path)
-	if err != nil {
-		return nil, fmt.Errorf("open: %w", err)
+	var db *sql.DB
+	var err error
+
+	for attempt := 0; attempt < 10; attempt++ {
+		db, err = sql.Open("duckdb", path)
+		if err != nil {
+			return nil, fmt.Errorf("open: %w", err)
+		}
+
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+
+		if err = db.Ping(); err == nil {
+			break
+		}
+
+		db.Close()
+
+		if !strings.Contains(err.Error(), "Conflicting lock") {
+			return nil, fmt.Errorf("ping: %w", err)
+		}
+
+		if attempt < 9 {
+			delay := time.Duration(1<<attempt) * time.Second
+			log.Printf("DuckDB lock conflict (attempt %d/10), retrying in %v...", attempt+1, delay)
+			time.Sleep(delay)
+		}
 	}
 
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
+	if err != nil {
+		return nil, fmt.Errorf("duckdb unavailable after 10 attempts: %w", err)
+	}
 
 	schema := `
 	CREATE TABLE IF NOT EXISTS events (
 		site_id TEXT NOT NULL,
 		page_url TEXT NOT NULL,
 		lcp_ms DOUBLE NOT NULL,
-		timestamp TEXT NOT NULL,
+		timestamp TIMESTAMP NOT NULL,
 		session_id TEXT NOT NULL
 	);
-	CREATE INDEX IF NOT EXISTS idx_events_pair ON events(site_id, page_url);
+	CREATE INDEX IF NOT EXISTS idx_events_pair ON events(site_id, page_url, timestamp);
 
 	CREATE TABLE IF NOT EXISTS aggregates (
 		site_id TEXT NOT NULL,
 		page_url TEXT NOT NULL,
 		event_count BIGINT NOT NULL DEFAULT 0,
 		p75_lcp_ms DOUBLE,
-		last_seen TEXT,
+		last_seen TIMESTAMP,
+		window_start TIMESTAMP,
 		PRIMARY KEY (site_id, page_url)
 	);
 	`
 	if _, err := db.Exec(schema); err != nil {
+		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
 
@@ -246,6 +291,8 @@ func drain(client *kgo.Client, db *sql.DB) {
 	}
 }
 
+const windowDuration = 5 * time.Minute
+
 func processRecord(db *sql.DB, record *kgo.Record) error {
 	var event Event
 	if err := json.Unmarshal(record.Value, &event); err != nil {
@@ -254,6 +301,11 @@ func processRecord(db *sql.DB, record *kgo.Record) error {
 
 	if event.SiteID == "" || event.PageURL == "" {
 		return fmt.Errorf("missing required fields: site_id=%q page_url=%q", event.SiteID, event.PageURL)
+	}
+
+	eventTime, err := time.Parse(time.RFC3339, event.Timestamp)
+	if err != nil {
+		return fmt.Errorf("parse timestamp %q: %w", event.Timestamp, err)
 	}
 
 	start := time.Now()
@@ -269,15 +321,17 @@ func processRecord(db *sql.DB, record *kgo.Record) error {
 
 	_, err = tx.Exec(
 		"INSERT INTO events (site_id, page_url, lcp_ms, timestamp, session_id) VALUES (?, ?, ?, ?, ?)",
-		event.SiteID, event.PageURL, event.LCPMs, event.Timestamp, event.SessionID,
+		event.SiteID, event.PageURL, event.LCPMs, eventTime, event.SessionID,
 	)
 	if err != nil {
 		return fmt.Errorf("insert event: %w", err)
 	}
 
+	windowStart := eventTime.Add(-windowDuration)
+
 	rows, err := tx.Query(
-		"SELECT lcp_ms FROM events WHERE site_id = ? AND page_url = ? ORDER BY lcp_ms",
-		event.SiteID, event.PageURL,
+		"SELECT lcp_ms FROM events WHERE site_id = ? AND page_url = ? AND timestamp >= ? ORDER BY lcp_ms",
+		event.SiteID, event.PageURL, windowStart,
 	)
 	if err != nil {
 		return fmt.Errorf("query lcp values: %w", err)
@@ -297,13 +351,14 @@ func processRecord(db *sql.DB, record *kgo.Record) error {
 	p75 := percentile(values, 0.75)
 
 	_, err = tx.Exec(
-		`INSERT INTO aggregates (site_id, page_url, event_count, p75_lcp_ms, last_seen)
-		 VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO aggregates (site_id, page_url, event_count, p75_lcp_ms, last_seen, window_start)
+		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (site_id, page_url) DO UPDATE SET
 		   event_count = EXCLUDED.event_count,
 		   p75_lcp_ms = EXCLUDED.p75_lcp_ms,
-		   last_seen = EXCLUDED.last_seen`,
-		event.SiteID, event.PageURL, len(values), p75, event.Timestamp,
+		   last_seen = EXCLUDED.last_seen,
+		   window_start = EXCLUDED.window_start`,
+		event.SiteID, event.PageURL, len(values), p75, eventTime, windowStart,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert aggregate: %w", err)
@@ -328,4 +383,58 @@ func percentile(values []float64, p float64) float64 {
 	}
 	frac := idx - float64(lower)
 	return values[lower] + frac*(values[upper]-values[lower])
+}
+
+type aggregateRow struct {
+	SiteID      string  `json:"site_id"`
+	PageURL     string  `json:"page_url"`
+	EventCount  int64   `json:"event_count"`
+	P75LCPMs    float64 `json:"p75_lcp_ms"`
+	LastSeen    string  `json:"last_seen"`
+	WindowStart string  `json:"window_start"`
+}
+
+func queryAggregates(db *sql.DB, siteID string) ([]aggregateRow, error) {
+	now := time.Now()
+	windowStart := now.Add(-windowDuration)
+
+	rows, err := db.Query(
+		`SELECT site_id, page_url, count(*) as event_count,
+		        quantile(lcp_ms, 0.75) as p75,
+		        max(timestamp) as last_seen
+		 FROM events
+		 WHERE timestamp >= ?
+		 GROUP BY site_id, page_url
+		 ORDER BY event_count DESC`,
+		windowStart,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query aggregates: %w", err)
+	}
+	defer rows.Close()
+
+	var results []aggregateRow
+	for rows.Next() {
+		var r aggregateRow
+		var p75 sql.NullFloat64
+		var lastSeen sql.NullTime
+		if err := rows.Scan(&r.SiteID, &r.PageURL, &r.EventCount, &p75, &lastSeen); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		if p75.Valid {
+			r.P75LCPMs = p75.Float64
+		}
+		if lastSeen.Valid {
+			r.LastSeen = lastSeen.Time.Format(time.RFC3339)
+		}
+		r.WindowStart = windowStart.Format(time.RFC3339)
+		if siteID != "" && r.SiteID != siteID {
+			continue
+		}
+		results = append(results, r)
+	}
+	if results == nil {
+		results = []aggregateRow{}
+	}
+	return results, rows.Err()
 }
