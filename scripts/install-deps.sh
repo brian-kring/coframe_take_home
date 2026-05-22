@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Dependency install script for macOS, Fedora, and Ubuntu.
-# Installs: uv, Go toolchain, and k3s (or k3d on macOS).
+# Installs: uv, Go toolchain, and k3d.
 # Assumes a container runtime is already present.
 
 GO_VERSION="1.24.3"
@@ -149,54 +149,13 @@ install_go() {
     info "Go installed: $(go version)"
 }
 
-install_k3s_linux() {
-    if command -v k3s >/dev/null 2>&1; then
-        info "k3s already installed: $(k3s --version | head -n1)"
-        return 0
-    fi
-
-    info "Installing k3s..."
-    # The installer requires root.
-    curl -sfL https://get.k3s.io | sh -
-
-    # Fix kubeconfig permissions so kubectl can read it without sudo
-    info "Configuring kubectl kubeconfig..."
-    mkdir -p ~/.kube
-    sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
-    sudo chown "$(id -u):$(id -g)" ~/.kube/config
-    chmod 600 ~/.kube/config
-
-    # Ensure KUBECONFIG is set in the user's shell rc
-    local shell_rc
-    case "$SHELL" in
-        */zsh)
-            shell_rc="$HOME/.zshrc"
-            ;;
-        */bash)
-            shell_rc="$HOME/.bashrc"
-            ;;
-        *)
-            shell_rc="$HOME/.profile"
-            ;;
-    esac
-
-    if ! grep -q 'KUBECONFIG=~/.kube/config' "$shell_rc" 2>/dev/null; then
-        info "Adding KUBECONFIG to ${shell_rc}"
-        echo 'export KUBECONFIG=~/.kube/config' >> "$shell_rc"
-    fi
-
-    export KUBECONFIG=~/.kube/config
-
-    info "k3s installed."
-}
-
-install_k3d_macos() {
+install_k3d() {
     if command -v k3d >/dev/null 2>&1; then
         info "k3d already installed: $(k3d version | head -n1)"
         return 0
     fi
 
-    info "Installing k3d (k3s in Docker) for macOS..."
+    info "Installing k3d..."
     curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
 
     if command -v k3d >/dev/null 2>&1; then
@@ -215,13 +174,9 @@ main() {
     install_go
 
     case "$os" in
-        macos)
-            install_k3d_macos
-            info "Note: k3s requires Linux. Installed k3d instead, which runs k3s inside containers."
+        macos|ubuntu|fedora)
+            install_k3d
             info "Create a cluster with: k3d cluster create"
-            ;;
-        ubuntu|fedora)
-            install_k3s_linux
             ;;
     esac
 

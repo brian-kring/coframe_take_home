@@ -3,7 +3,7 @@ config:
   layout: elk
 ---
 graph TB
-    subgraph k3s["K3s Cluster"]
+    subgraph k3d["K3d Cluster"]
         subgraph caddy_layer["Caddy Reverse Proxy"]
             caddy["Caddy"]
         end
@@ -48,7 +48,7 @@ graph TB
     prometheus -.->|Scrape Metrics| redpanda
     
     classDef obsStyle stroke:#f472b6,fill:#fdf2f8
-    classDef k3sStyle stroke:#818cf8,fill:#eef2ff
+    classDef k3dStyle stroke:#818cf8,fill:#eef2ff
     classDef caddyStyle stroke:#2dd4bf,fill:#f0fdfa
     classDef apiStyle stroke:#a78bfa,fill:#f5f3ff
     classDef frontendStyle stroke:#fb923c,fill:#fff7ed
@@ -57,7 +57,7 @@ graph TB
     classDef dbStyle stroke:#38bdf8,fill:#f0f9ff
     classDef userStyle stroke:#facc15,fill:#fefce8
     
-    class k3s k3sStyle
+    class k3d k3dStyle
     class caddy caddyStyle
     class fastapi apiStyle
     class fastapi_db dbStyle

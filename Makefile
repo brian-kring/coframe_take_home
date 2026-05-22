@@ -1,7 +1,7 @@
-.PHONY: deps k3s
+.PHONY: deps cluster
 
 deps:
 	@./scripts/install-deps.sh
 
-k3s:
-	@./scripts/start-k3s.sh
+cluster:
+	@./scripts/start-cluster.sh

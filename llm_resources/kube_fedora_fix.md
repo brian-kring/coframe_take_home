@@ -1,4 +1,0 @@
-Option 2: The Permanent Fix (Recommended)If you want to run kubectl commands normally without typing sudo every time, you need to copy the configuration to your home directory and fix the ownership.Run this sequence of commands in your terminal:1.Create your local kube directory:10 seconds.Make a hidden .kube directory in your home folder if it doesn't already exist:Bashmkdir -p ~/.kube
-2.Copy the k3s config:10 seconds.Copy the configuration file over using sudo:Bashsudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
-3.Change file ownership:10 seconds.Change the owner of the copied file from root to your current user (bkring):Bashsudo chown $USER:$USER ~/.kube/config
-4.Restrict file permissions:10 seconds.Secure the file so only you can read/write to it (standard security practice for kubeconfigs):Bashchmod 600 ~/.kube/config
