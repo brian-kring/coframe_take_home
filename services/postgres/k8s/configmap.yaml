@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: default
+data:
+  init.sql: |
+    CREATE TABLE IF NOT EXISTS site_configs (
+        site_id TEXT PRIMARY KEY,
+        active_experiments JSONB NOT NULL DEFAULT '[]'::jsonb,
+        sampling_rate REAL NOT NULL DEFAULT 1.0
+    );
+
+    INSERT INTO site_configs (site_id, active_experiments, sampling_rate) VALUES
+        ('site-001', '[{"id": "exp-1", "name": "Hero Banner", "variant": "control"}, {"id": "exp-1", "name": "Hero Banner", "variant": "treatment"}, {"id": "exp-2", "name": "CTA Color", "variant": "control"}, {"id": "exp-2", "name": "CTA Color", "variant": "treatment"}]'::jsonb, 0.5),
+        ('site-002', '[{"id": "exp-3", "name": "Pricing Layout", "variant": "control"}, {"id": "exp-3", "name": "Pricing Layout", "variant": "treatment"}]'::jsonb, 1.0),
+        ('site-003', '[]'::jsonb, 0.1)
+    ON CONFLICT (site_id) DO NOTHING;

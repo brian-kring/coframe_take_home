@@ -84,6 +84,7 @@ start_k3d() {
         k3d cluster create "$CLUSTER_NAME" \
             --agents 1 \
             --no-lb \
+            --port "8080:30080@server:0" \
             --k3s-arg '--disable=traefik@server:0'
     fi
 
