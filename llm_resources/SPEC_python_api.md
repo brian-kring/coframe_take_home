@@ -12,9 +12,9 @@ A FastAPI HTTP service that ingests page performance events from an embedded JS 
 
 ## State / Persistence
 
-- **Backing datastore**: **SQLite** for all persisted state.
-- **Config store**: SDK site configurations (active experiments, sampling rates) are stored in SQLite.
-- **Config seeding**: The SQLite database is seeded with default configs on startup (or via a migration script).
+- **Backing datastore**: **PostgreSQL** for all persisted state.
+- **Config store**: SDK site configurations (active experiments, sampling rates) are stored in PostgreSQL.
+- **Config seeding**: The PostgreSQL database is seeded with default configs on startup (or via a migration script).
 - The service does **not** own the events store; it pushes events onto a queue for the Go worker to consume.
 
 ## Endpoints
@@ -59,7 +59,7 @@ Returns SDK configuration for a given site.
 
 **Behavior:**
 
-1. Look up configuration by `site_id` from the SQLite database.
+1. Look up configuration by `site_id` from the PostgreSQL database.
 2. Return the config as JSON.
 3. If `site_id` is unknown, return an appropriate error (e.g. `404 Not Found`).
 

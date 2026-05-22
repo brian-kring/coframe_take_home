@@ -1,53 +1,45 @@
-# Redpanda broker service — build & deploy
-# Usage: make build | make deploy | make up
+# Redpanda broker service — deploy via HelmChart CRD
+# Usage: make deploy | make up | make down
 
-SERVICE     := redpanda-broker
-IMAGE       := redpanda-broker
-TAG         := latest
-CLUSTER     := platform
+SERVICE     := redpanda
 NAMESPACE   := default
 K8S_DIR     := ./k8s
-CONTAINERFILE := Containerfile
+HELM_CHART  := $(K8S_DIR)/redpanda-helm.yaml
 
-.PHONY: all build import deploy up down status logs clean
+.PHONY: all deploy up down status logs clean
 
-## Build → import → deploy in one shot
-all: build import deploy
+## Deploy the Helm chart
+all: deploy
 
-## Build the container image locally
-build:
-	@echo "==> Building $(IMAGE):$(TAG) ..."
-	docker build -f $(CONTAINERFILE) -t $(IMAGE):$(TAG) .
-
-## Import local image into the k3d cluster
-import:
-	@echo "==> Importing $(IMAGE):$(TAG) into k3d cluster '$(CLUSTER)' ..."
-	k3d image import $(IMAGE):$(TAG) -c $(CLUSTER)
-
-## Apply Kubernetes manifests
 deploy:
-	@echo "==> Deploying $(SERVICE) to namespace '$(NAMESPACE)' ..."
-	kubectl apply -n $(NAMESPACE) -f $(K8S_DIR)/
-	@echo "==> Waiting for rollout ..."
-	kubectl rollout status -n $(NAMESPACE) deployment/$(SERVICE) --timeout=120s
+	@echo "==> Deploying $(SERVICE) via HelmChart CRD ..."
+	kubectl apply -f $(HELM_CHART)
+	@echo "==> Waiting for StatefulSet to appear ..."
+	@for i in $$(seq 1 20); do \
+		kubectl get statefulset -n $(NAMESPACE) $(SERVICE) >/dev/null 2>&1 && break; \
+		echo "  ... polling ($$i/20)"; \
+		sleep 5; \
+	done
+	@echo "==> Waiting for StatefulSet rollout ..."
+	kubectl rollout status -n $(NAMESPACE) statefulset/$(SERVICE) --timeout=180s
 
-## Full flow: build, import, deploy
-up: all
+## Full flow: deploy
+up: deploy
 
-## Remove Kubernetes resources
+## Remove Helm release and namespace
 down:
-	@echo "==> Removing $(SERVICE) from namespace '$(NAMESPACE)' ..."
-	kubectl delete -n $(NAMESPACE) -f $(K8S_DIR)/ --ignore-not-found=true
+	@echo "==> Removing $(SERVICE) HelmChart ..."
+	kubectl delete -f $(HELM_CHART) --ignore-not-found=true
+	@echo "==> Removing namespace '$(NAMESPACE)' ..."
+	@echo "==> Skipping namespace deletion (default namespace) ..."
 
 ## Show pod status
 status:
-	kubectl get pods -n $(NAMESPACE) -l app=$(SERVICE)
+	kubectl get pods -n $(NAMESPACE)
 
 ## Tail logs
 logs:
-	kubectl logs -n $(NAMESPACE) -l app=$(SERVICE) --tail=100 -f
+	kubectl logs -n $(NAMESPACE) -l app.kubernetes.io/name=$(SERVICE) --tail=100 -f
 
-## Remove local image and cluster resources
+## Clean everything
 clean: down
-	@echo "==> Removing local image $(IMAGE):$(TAG) ..."
-	docker rmi $(IMAGE):$(TAG) 2>/dev/null || true

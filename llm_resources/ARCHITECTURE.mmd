@@ -7,32 +7,32 @@ graph TB
         subgraph caddy_layer["Caddy Reverse Proxy"]
             caddy["Caddy"]
         end
-        
+
         subgraph api_layer["API Layer"]
             fastapi["Python FastAPI"]
-            fastapi_db[("SQLite")]
+            fastapi_db[("PostgreSQL")]
         end
-        
+
         subgraph frontend_layer["Frontend Layer"]
             htmx["HTMX Static Site"]
         end
-        
+
         subgraph messaging_layer["Message Broker"]
             redpanda["Redpanda Broker"]
         end
-        
+
         subgraph consumer_layer["Data Consumer"]
             golang["Golang Redpanda Consumer"]
             duckdb[("DuckDB")]
         end
-        
+
         subgraph observability["Observability"]
             prometheus["Prometheus"]
         end
     end
-    
+
     user["Client/Browser"]
-    
+
     user -->|HTTP/HTTPS| caddy
     caddy -->|Static Content| htmx
     caddy -->|Proxy API| fastapi
@@ -40,13 +40,13 @@ graph TB
     fastapi -->|Publish Events| redpanda
     redpanda -->|Consume Events| golang
     golang -->|Store/Query Data| duckdb
-    
+
     prometheus -.->|Scrape Metrics| caddy
     prometheus -.->|Scrape Metrics| fastapi
     prometheus -.->|Scrape Metrics| htmx
     prometheus -.->|Scrape Metrics| golang
     prometheus -.->|Scrape Metrics| redpanda
-    
+
     classDef obsStyle stroke:#f472b6,fill:#fdf2f8
     classDef k3dStyle stroke:#818cf8,fill:#eef2ff
     classDef caddyStyle stroke:#2dd4bf,fill:#f0fdfa
@@ -56,7 +56,7 @@ graph TB
     classDef consumerStyle stroke:#4ade80,fill:#f0fdf4
     classDef dbStyle stroke:#38bdf8,fill:#f0f9ff
     classDef userStyle stroke:#facc15,fill:#fefce8
-    
+
     class k3d k3dStyle
     class caddy caddyStyle
     class fastapi apiStyle
